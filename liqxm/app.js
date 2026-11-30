@@ -699,10 +699,10 @@ function buildSettings() {
       <div class="form">${formRows([...scoreRows, { sub: 'Notifikasi' }, fieldRow('ui.notifyMin', 'Notifikasi kalau skor ≥', 'num', { step: 5, min: 1, max: 100 })])}</div>
     </div>
   </div>
-  <details class="adv card" id="advBox"><summary>Advanced — input engine (default = indikator Pine)</summary>
+  <details class="adv card" id="advBox"><summary>Advanced — input engine (default = indikator Pine, kecuali liquidity swing nyala)</summary>
     <p class="small muted" style="margin:0 0 10px">Ubah ini hanya kalau kamu juga mengubahnya di TradingView. Nilai yang beda dari default ditandai hijau.</p>
     <div class="sgrid">${engGroups.map(g => `<div><div class="form">${formRows(engRows(g))}</div></div>`).join('')}</div>
-    <div class="sacts"><button type="button" class="btn sm" id="btnResetEngine">Reset engine ke default Pine</button></div>
+    <div class="sacts"><button type="button" class="btn sm" id="btnResetEngine">Reset engine ke default desk</button></div>
   </details>
   <div class="sacts"><button type="button" class="btn sm" id="btnResetAll">Reset semua setelan</button><span class="small dim" style="align-self:center">Setelan disimpan di browser ini saja (localStorage).</span></div>`;
 
@@ -720,7 +720,7 @@ function buildSettings() {
     if (path.startsWith('ui.')) { st.ui[path.slice(3)] = v ?? UI_DEF[path.slice(3)]; savePrefs(); syncForms(); syncControls(); return; }
     setPref(path, v);
   });
-  $('#btnResetEngine').addEventListener('click', () => { delete st.raw.engine; setPref('secRefNonZero', undefined, { now: true }); toast('Input engine kembali ke default Pine.'); });
+  $('#btnResetEngine').addEventListener('click', () => { delete st.raw.engine; setPref('secRefNonZero', undefined, { now: true }); toast('Input engine kembali ke default desk.'); });
   $('#btnResetAll').addEventListener('click', e => {
     const b = e.currentTarget;
     if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Yakin? Klik lagi untuk reset'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Reset semua setelan'; }, 3500); return; }
