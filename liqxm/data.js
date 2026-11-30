@@ -10,9 +10,9 @@ const API = 'https://api.gateio.ws/api/v4/futures/usdt';
 export const TF_SEC = { '1s': 1, '10s': 10, '15s': 15, '1m': 60, '3m': 180, '5m': 300, '15m': 900 };
 export const INSTR = {
   XAU: { id: 'XAU', label: 'Gold', name: 'XAUUSD', perp: 'XAU_USDT', index: 'index_XAU_USDT', source: 'perp', ltf: true, digits: 2,
-    lot: 100, lotNote: '1 lot = 100 oz', spread: 0.25, comm: 7, unit: '$' },
+    lot: 100, lotNote: '1 lot = 100 oz', spread: 0.30, comm: 0, unit: '$' },
   NAS: { id: 'NAS', label: 'Nasdaq 100', name: 'NAS100', perp: 'NAS100_USDT', index: 'index_NAS100_USDT', source: 'index', ltf: false, digits: 1,
-    lot: 1, lotNote: '1 lot = $1 per point (cek broker)', spread: 1.5, comm: 0, unit: 'pt' },
+    lot: 1, lotNote: '1 lot = $1 per point (cek broker)', spread: 1.0, comm: 0, unit: 'pt' },
 };
 
 // ── market clock (CME day: Sunday 18:00 ET → Friday 17:00 ET, daily 17:00–18:00 ET break) ─────────────────────────────

@@ -2,7 +2,7 @@
 // backtest.js) arrive encrypted and are loaded by loader.js after the passphrase is checked; this file only handles the
 // gate, live data, preferences, rendering and chart drawing of what score.js returns.
 import { decryptEngine, loadModules } from './loader.js?v=20261119e';
-import { loadMarket, INSTR, TF_SEC, sessionOf, etClock, nyOffset } from './data.js?v=20261119e';
+import { loadMarket, INSTR, TF_SEC, sessionOf, etClock, nyOffset } from './data.js?v=20261130a';
 import { makeChart } from './chart.js?v=20261119e';
 
 const $ = s => document.querySelector(s);
