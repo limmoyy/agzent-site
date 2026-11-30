@@ -10,8 +10,9 @@ const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const PW_KEY = 'agz_liqxm_pw', PREFS_KEY = 'agz_liqxm_prefs';
 const CHART_TFS = ['15m', '5m', '3m', '1m', '15s', '10s', '1s'];
-const MODEL_IDS = ['market', 'fvg', 'ob'];
-const MODEL_NAME = { market: 'Market', fvg: 'Limit FVG', ob: 'Limit OB' };
+const MODEL_IDS = ['market', 'fvg', 'ob', 'cf'];
+const MODEL_NAME = { market: 'Market', fvg: 'Limit FVG', ob: 'Limit OB', cf: 'Konfirmasi OB' };
+const CF_STAGE = { entry: 'ENTRY SEKARANG', siap: 'SIAP', tunggu: 'TUNGGU', lewat: 'SINYAL LEWAT', batal: 'BATAL', kedaluwarsa: 'KEDALUWARSA', 'tanpa-ob': 'TANPA OB' };
 const ROLE = { exec: 'EXEC', htf: 'HTF', ltf: 'LTF', info: 'info' };
 const UI_DEF = { auto: true, notify: false, notifyMin: 65, layers: { fvg: true, liq: true, ob: true, sweep: true, pend: true, bt: true } };
 const URL_LIMIT = 5900;   // claude.ai/new?q= … stays under 6 KB
@@ -224,17 +225,19 @@ function notifyNew() {
   const min = +st.ui.notifyMin || 65;
   const scope = [R.inst.id, R.exec.tf, R.source, R.prefs.entry].join('|');
   const hits = R.setups.filter(s => s.score >= min);
-  if (st.nScope !== scope) { st.nScope = scope; st.notified = new Set(hits.map(s => s.key)); return; }
-  const fresh = hits.filter(s => !st.notified.has(s.key));
-  for (const s of fresh) st.notified.add(s.key);
+  const nKey = s => R.prefs.entry === 'cf' && s.cf && s.cf.stage === 'entry' ? s.key + ':entry' : s.key;   // cf: ping again at ENTRY
+  if (st.nScope !== scope) { st.nScope = scope; st.notified = new Set(hits.map(nKey)); return; }
+  const fresh = hits.filter(s => !st.notified.has(nKey(s)));
+  for (const s of fresh) { st.notified.add(nKey(s)); st.notified.add(s.key); }
   if (!fresh.length || !st.ui.notify || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
   const px = pxf(R);
   for (const s of fresh.slice(0, 3)) {
     const m = s.models[R.prefs.entry];
     try {
-      const n = new Notification(`liqxm ${R.inst.name} ${s.dir.toUpperCase()} ${s.tf} · skor ${s.score} (${s.label})`, {
-        body: m.ok ? `${m.name}: entry ${px(m.entry)} · SL ${px(m.sl)} · TP ${px(m.tp)} · lot ${m.lot.toFixed(2)}` : `grade ${s.grade} · ${m.name} tidak bisa: ${m.why}`,
-        tag: s.key,
+      const cf = R.prefs.entry === 'cf' && s.cf;
+      const n = new Notification(`liqxm ${R.inst.name} ${s.dir.toUpperCase()} ${s.tf} · skor ${s.score} (${s.label})${cf ? ' · ' + CF_STAGE[s.cf.stage] : ''}`, {
+        body: cf ? s.cf.text : m.ok ? `${m.name}: entry ${px(m.entry)} · SL ${px(m.sl)} · TP ${px(m.tp)} · lot ${m.lot.toFixed(2)}` : `grade ${s.grade} · ${m.name} tidak bisa: ${m.why}`,
+        tag: nKey(s),
       });
       n.onclick = () => { window.focus(); st.sel = s.key; showTab('setup'); renderCards(); };
     } catch (_) { }
@@ -314,9 +317,12 @@ function renderCards() {
   $('#cntSetup').textContent = R ? String(R.setups.length) : '';
   if (!R) { el.innerHTML = `<div class="empty">${st.err ? esc(st.err) : st.busy ? 'Memuat…' : 'Belum ada analisa — klik “Cek sekarang”.'}</div>`; $('#setupSub').textContent = ''; return; }
   const P = R.prefs;
-  $('#setupSub').textContent = `konfirmasi ≤ ${P.freshBars} candle ${R.exec.tf} terakhir · dinilai pakai model ${MODEL_NAME[P.entry]} · RR 1:${P.rr}${P.dir !== 'both' ? ' · hanya ' + P.dir : ''}`;
+  const cfMode = P.entry === 'cf';
+  $('#setupSub').textContent = (cfMode ? `Konfirmasi OB: setup ber-OB, liqxm sah ≤ ${P.cfBars} candle ${R.exec.tf} lalu · urut ENTRY → SIAP → TUNGGU · skor = skor saat liqxm sah`
+    : `konfirmasi ≤ ${P.freshBars} candle ${R.exec.tf} terakhir · dinilai pakai model ${MODEL_NAME[P.entry]}`) + ` · RR 1:${P.rr}${P.dir !== 'both' ? ' · hanya ' + P.dir : ''}`;
   if (!R.setups.length) {
-    el.innerHTML = `<div class="empty">Belum ada setup live di ${esc(R.exec.tf)} ${esc(R.inst.name)} (konfirmasi ≤ ${P.freshBars} candle terakhir).${R.pending.length ? ` Ada ${R.pending.length} kandidat yang menunggu konfirmasi di bawah.` : ''}</div>`;
+    el.innerHTML = `<div class="empty">${cfMode ? `Belum ada setup ber-OB yang lagi ditunggu di ${esc(R.exec.tf)} ${esc(R.inst.name)} (liqxm sah ≤ ${P.cfBars} candle lalu, belum batal).`
+      : `Belum ada setup live di ${esc(R.exec.tf)} ${esc(R.inst.name)} (konfirmasi ≤ ${P.freshBars} candle terakhir).`}${R.pending.length ? ` Ada ${R.pending.length} kandidat yang menunggu konfirmasi di bawah.` : ''}</div>`;
     return;
   }
   el.innerHTML = R.setups.map((s, i) => cardHtml(R, s, i === 0)).join('');
@@ -341,13 +347,17 @@ function cardHtml(R, s, first) {
   const caps = s.caps.length ? `<div class="caps">${s.caps.map(c => `<div class="cap ${c.id === 'veto' ? 'veto' : c.binding ? 'bind' : ''}"><b>maks ${c.max}</b>${esc(c.text)}${c.binding || c.id === 'veto' ? '' : ' <span class="dim">(tidak mengikat)</span>'}</div>`).join('')}</div>` : '';
   const warns = s.warnings.length ? `<ul class="warns">${s.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : '';
   const missing = s.missing.length ? `<div class="small dim">N/A: ${esc(s.missing.join(' · '))}</div>` : '';
-  return `<article class="setup l-${esc(shown.label)} ${sel ? 'sel' : ''}${stale ? ' stale' : ''}" data-key="${esc(s.key)}">
+  const cf = s.entry === 'cf' && s.cf ? s.cf : null;
+  const frozen = cf && s.scoreAt < R.at;
+  const cfBar = cf ? `<div class="cfbar st-${esc(cf.stage)}"><b>${esc(CF_STAGE[cf.stage] || cf.stage)}</b><span>${esc(cf.text)}</span></div>` : '';
+  return `<article class="setup l-${esc(shown.label)} ${sel ? 'sel' : ''}${stale ? ' stale' : ''}${cf ? ' cf-' + esc(cf.stage) : ''}" data-key="${esc(s.key)}">
+    ${cfBar}
     ${stale ? `<div class="stalebar">${esc(stale)} — skor ${s.score} dari analisa terakhir dianggap 0 (veto). Jangan entry dari kartu ini sebelum data baru masuk.</div>` : ''}
     <div class="shd">
       <div class="scbox" title="${stale ? `Veto: ${esc(stale)}` : `Skor ${s.score}/100 — bukan peluang menang`}"><b>${shown.score}</b><span>${esc(shown.label)}</span></div>
       <div class="sinfo">
         <div class="dirline"><span class="dir ${s.dir}">${s.dir.toUpperCase()}</span><span>${esc(s.tf)} · #${s.id}</span><span class="grade ${gradeCls(s.grade)}" title="Grade OB sweep">grade ${esc(s.grade)}</span></div>
-        <div class="small muted">konfirmasi ${wib(s.confirm.closeT)} WIB · ${s.confirm.barsSince} candle lalu · poin ${pts(s.raw)}/${pts(s.availMax)}${s.scaled != null ? ' (diskalakan)' : ''}</div>
+        <div class="small muted">konfirmasi ${wib(s.confirm.closeT)} WIB · ${s.confirm.barsSince} candle lalu · poin ${pts(s.raw)}/${pts(s.availMax)}${s.scaled != null ? ' (diskalakan)' : ''}${frozen ? ` · <span title="Skor dihitung saat liqxm sah (${esc(wib(s.scoreAt))} WIB), sama seperti backtest — tidak berubah selama nunggu konfirmasi">skor saat liqxm sah</span>` : ''}</div>
         <div class="chips">${chips}</div>
       </div>
     </div>
@@ -355,6 +365,7 @@ function cardHtml(R, s, first) {
       <span class="k">FVG</span><span class="v">${px(s.fvg.bot)}–${px(s.fvg.top)} · C3 ${wib(s.fvg.t3)}${s.fvg.gapX != null ? ` · gap ${r1(s.fvg.gapX)}×` : ''}</span>
       <span class="k">liqxm</span><span class="v">${px(s.liq.price)} · ${wib(s.liq.t)} · candle ke-${s.liq.ageC3} (${late})</span>
       <span class="k">OB</span><span class="v">${s.ob ? `${px(s.ob.bot)}–${px(s.ob.top)} · ${wib(s.ob.t)}${s.ob.extBar != null ? ' · diperluas' : ''}` : 'tidak ada'}</span>
+      ${cf ? `<span class="k">Konfirmasi</span><span class="v">${cf.swT != null ? `sapu liqxm ${wib(cf.swT)}` : 'liqxm belum kesapu'} · ${cf.touchT != null ? `sentuh OB ${wib(cf.touchT)}` : 'OB belum kesentuh'}${cf.cfT != null ? ` · candle entry ${wib(cf.cfT)}` : ''}</span>` : ''}
       <span class="k">Sweep</span><span class="v" title="${esc(hits)}">${s.sweepTfs.length ? esc(s.sweepTfs.join(', ')) : '—'}</span>
       <span class="k">Harga</span><span class="v">${esc(moved)}</span>
       <span class="k">Data detik</span><span class="v">${esc(cov)}</span>
@@ -388,9 +399,12 @@ function modelsHtml(R, s, px, d) {
       const m = s.models[id];
       if (!m.ok) { h += ri === 0 ? `<div class="v bad${on(id)}" title="${esc(m.why)}">tidak bisa: ${esc(m.why)}</div>` : `<div class="v dim${on(id)}">—</div>`; continue; }
       const title = label === 'Level lawan' && m.firstLevel ? ` title="${esc(m.firstLevel.label)} ${esc(px(m.firstLevel.px))}"`
+        : label === 'Entry' && m.kind === 'confirm' && m.estimate ? ' title="Perkiraan: entry beneran = harga setelah candle konfirmasi close (biasanya sedikit lebih jauh dari SL). SL ikut melebar kalau harga nyapu lebih dalam."'
+        : label === 'Entry' && m.kind === 'confirm' && m.fillNow ? ' title="Candle konfirmasi baru close — entry market sekarang"'
         : label === 'Entry' && m.fillNow ? ' title="Harga sudah di/lewat level limit — langsung terisi"'
         : label === 'Entry' && m.beyondLiq ? ' title="Entry di luar harga liqxm — limit baru terisi setelah liqxm tersapu (setup hilang dari daftar live)"' : '';
-      h += `<div class="v ${cls || ''}${on(id)}"${title}>${esc(f(m))}${label === 'Entry' && m.fillNow ? '*' : label === 'Entry' && m.beyondLiq ? '†' : ''}</div>`;
+      const mark = label !== 'Entry' ? '' : m.kind === 'confirm' ? (m.estimate ? '~' : m.fillNow ? '!' : '') : m.fillNow ? '*' : m.beyondLiq ? '†' : '';
+      h += `<div class="v ${cls || ''}${on(id)}"${title}>${esc(f(m))}${mark}</div>`;
     }
   });
   h += '<div class="k last">Skor model</div>' + MODEL_IDS.map(id => `<div class="v last${on(id)}"><b>${s.scoreBy[id]}</b></div>`).join('');
@@ -552,9 +566,14 @@ function overlays(R, m, tf) {
     if (sel.kind === 'setup') {
       out.marks.push({ t: s.confirm.t, pos: s.isBull ? 'below' : 'above', shape: 'circle', color: '#D9FF57', text: 'konfirmasi' });
       const md = s.models[R.prefs.entry];
+      const cf = R.prefs.entry === 'cf' && s.cf;
+      if (cf && cf.swT != null) out.marks.push({ t: cf.swT, pos: s.isBull ? 'below' : 'above', shape: 'circle', color: '#FFC857', text: 'sapu' });
+      if (cf && cf.cfT != null) out.marks.push({ t: cf.cfT, pos: s.isBull ? 'below' : 'above', shape: s.isBull ? 'arrowUp' : 'arrowDown', color: '#D9FF57', text: 'entry' });
       if (md && md.ok) {
-        // market: entry = live price → the box starts now (R.exec.priceT); limits: their level exists from the confirmation
-        const t0 = md.kind === 'market' ? Math.max(R.exec.priceT || 0, s.confirm.closeT) : s.confirm.closeT;
+        // market: entry = live price → the box starts now (R.exec.priceT); limits: their level exists from the confirmation;
+        // Konfirmasi OB: from the close of the signal candle (before it: from now, the entry is an estimate)
+        const t0 = md.kind === 'confirm' ? (cf && cf.cfT != null ? cf.cfT + R.exec.sec : Math.max(R.exec.priceT || 0, s.confirm.closeT))
+          : md.kind === 'market' ? Math.max(R.exec.priceT || 0, s.confirm.closeT) : s.confirm.closeT;
         out.box = { t0, t1: null, entry: md.entry, sl: md.sl, tp: md.tp, label: `${md.name} ${s.dir.toUpperCase()} · skor ${shownScore(s).score} · lot ${md.lot.toFixed(2)}` };
         out.lines = [{ px: md.entry, color: '#D9FF57', title: 'Entry', style: 0 }, { px: md.sl, color: '#FF7A6B', title: 'SL' }, { px: md.tp, color: '#7EE08A', title: 'TP' }];
       }
@@ -781,13 +800,14 @@ function buildLegend() {
   <div class="lg">
     <div class="card"><h3>Komponen skor</h3><table>${R.components.map(c => `<tr><td>${esc(c.id)} ${esc(c.name)}</td><td>${esc(c.desc)}</td><td class="mx">${c.max}</td></tr>`).join('')}
       <tr><td>chip *</td><td>Chip di kartu = poin / maks komponen (sama dengan rincian). Tanda * = sebagian (atau semua) data komponen itu N/A — arahkan kursor ke chip untuk lihat berapa poin yang bisa dinilai. Skor lalu diskalakan dari poin yang tersedia (cap “data kurang”, maks 80).</td><td></td></tr>
-      <tr><td>† di Entry</td><td>Entry limit di luar harga liqxm: baru terisi setelah liqxm tersapu.</td><td></td></tr></table></div>
+      <tr><td>† di Entry</td><td>Entry limit di luar harga liqxm: baru terisi setelah liqxm tersapu.</td><td></td></tr>
+      <tr><td>~ / ! di Entry</td><td>Konfirmasi OB: ~ = perkiraan (belum ada candle konfirmasi; entry beneran = harga setelah candle itu close). ! = candle konfirmasi baru close, entry sekarang.</td><td></td></tr></table></div>
     <div class="card"><h3>Cap / veto</h3><table>${R.caps.map(c => `<tr><td>maks ${c.max}</td><td>${esc(c.text)}</td></tr>`).join('')}</table>
       <p class="small muted" style="margin:10px 0 0">Cap yang “mengikat” = cap yang benar-benar menurunkan skor. Cap lain yang syaratnya terpenuhi tetap ditampilkan sebagai info.</p></div>
     <div class="card"><h3>Label</h3><table>${R.labels.map(l => `<tr><td>${esc(l.id)}</td><td>${esc(l.text)}</td></tr>`).join('')}</table>
       <h3 style="margin-top:16px">Grade OB sweep</h3><table>${R.grades.map(g => `<tr><td>${esc(g.id)}</td><td>${esc(g.text)}</td></tr>`).join('')}</table></div>
     <div class="card"><h3>Model entry</h3><table>${R.models.map(m => `<tr><td>${esc(m.name)}</td><td>${esc(m.text)}</td></tr>`).join('')}</table>
-      <p class="small muted" style="margin:10px 0 0">Ketiga model selalu dihitung; skor utama memakai model yang dipilih di kontrol (klik nama model di tabel kartu untuk ganti). TP = entry ± RR × risk.</p></div>
+      <p class="small muted" style="margin:10px 0 0">Keempat model selalu dihitung; skor utama memakai model yang dipilih di kontrol (klik nama model di tabel kartu untuk ganti). TP = entry ± RR × risk. Mode Konfirmasi OB: daftar setup ikut tahapan (TUNGGU → SIAP → ENTRY SEKARANG → SINYAL LEWAT), skornya dibekukan di saat liqxm sah.</p></div>
     <div class="card"><h3>Tangga TF</h3><table>
       <tr><td>EXEC</td><td>TF eksekusi (1m / 3m / 5m) — setup dan entry diambil dari sini.</td></tr>
       <tr><td>HTF</td><td>TF di atas exec yang dipakai untuk bias (komponen A).</td></tr>
@@ -823,7 +843,7 @@ function buildLegend() {
 const BT_COL = { market: '#3987e5', fvg: '#d95926', ob: '#199e70' };   // categorical slots, validated on the dark panel
 const SMALL_N = 30;
 const REASON = { tp: 'TP', sl: 'SL', time: 'waktu', break: 'jeda', open: 'jalan' };
-const FILL_KIND = { market: 'open', now: 'open', cross: 'limit', touch: 'limit', gap: 'gap' };
+const FILL_KIND = { market: 'open', now: 'open', cross: 'limit', touch: 'limit', gap: 'gap', confirm: 'open' };
 const COV_NAME = { full: 'detik penuh', partial: 'detik sebagian', none: 'tanpa detik' };
 const PHASE = { skor: 'Menilai setup', statistik: 'Menghitung statistik', selesai: 'Selesai' };
 const sgnR = (x, d = 2) => x == null || !isFinite(x) ? '—' : (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(x).toFixed(d);
@@ -846,7 +866,7 @@ function btSig(P) {
 const btFits = (B, R) => !!B && !!R && B.inst === R.inst.id && B.tf === R.exec.tf && B.src === R.source;
 const btSameData = (B, R) => !!B && !!R && B.inst === R.inst.id && B.src === R.source;      // trades can be drawn on any TF of the same data
 const btStaleKey = () => !st.bt ? '' : `${btFits(st.bt, st.R)}|${st.bt.sig === btSig(prefs())}`;
-const btMod = () => st.btModel || (st.bt && st.bt.P.entry) || 'market';
+const btMod = () => st.btModel || (st.bt && st.bt.P.entry) || 'cf';
 const tradeKey = x => `${x.model}:${x.id}`;
 function btPx(S) { const d = INSTR[S.meta.inst]?.digits ?? (S.meta.inst === 'NAS' ? 1 : 2), off = (S.meta.broker && S.meta.broker.offset) || 0; return x => x == null || !isFinite(x) ? '—' : (x + off).toFixed(d); }
 
@@ -858,7 +878,7 @@ function buildBacktestPane() {
     return;
   }
   box.innerHTML = `<div class="bthead">
-      <div class="grow"><h3>Backtest</h3><div class="small muted" id="btSub">Semua setup di data yang termuat dinilai per waktu konfirmasinya (tanpa look-ahead), lalu disimulasikan untuk 3 model entry. Pakai instrumen, sumber, TF exec, RR dan setelan broker yang aktif.</div></div>
+      <div class="grow"><h3>Backtest</h3><div class="small muted" id="btSub">Semua setup di data yang termuat dinilai per waktu konfirmasinya (tanpa look-ahead), lalu disimulasikan untuk 4 model entry. Pakai instrumen, sumber, TF exec, RR dan setelan broker yang aktif.</div></div>
       <div class="acts"><button type="button" class="btn sm" id="btnBtCopy" hidden>Salin teks</button><button type="button" class="btn pri" id="btnBt">Jalankan backtest</button></div></div>
     <div class="prog" id="btProg"><i></i></div><div class="small muted" id="btStat" style="margin-top:6px" aria-live="polite"></div>
     <div id="btOut"><div class="empty" style="margin-top:12px">Belum dijalankan di sesi ini. Hasilnya juga dipakai untuk baris “Kalibrasi” di tiap kartu setup.</div></div>`;
@@ -973,7 +993,7 @@ function btHtml(S) {
     <span class="k">Data</span><span class="v">${esc(M.name)} (${esc(M.contract || '?')}, ${esc(M.source || '?')}) · exec ${esc(M.execTf)} · ${wib(M.from, false, true)} → ${wib(M.to, false, true)} WIB</span>
     <span class="k">Setup</span><span class="v">${idn(M.confirmed)} terkonfirmasi · ${idn(M.scored)} dinilai${skN ? ` · dilewati ${[sk.dir && `${sk.dir} arah`, sk.warmup && `${sk.warmup} pemanasan`, sk.notLive && `${sk.notLive} sudah selesai saat konfirmasi`, sk.error && `${sk.error} error`].filter(Boolean).join(', ')}` : ''}</span>
     <span class="k">TF</span><span class="v">HTF ${esc((M.htfs || []).join(' + ') || '—')} · LTF ${esc((M.srcTfs || []).join(', ') || '—')}${M.dir !== 'both' ? ` · hanya ${esc(M.dir)}` : ''}</span>
-    <span class="k">Aturan</span><span class="v">RR 1:${M.rr} · limit berlaku ${M.limitBars} candle · tahan maks ${M.maxHoldBars} candle${M.minRcFill > 0 ? ` · entry hanya kalau risk/biaya di fill ≥ ${M.minRcFill}` : ' · tanpa cek risk/biaya saat fill'}${M.flatAtBreak ? ' · tutup sebelum jeda market' : ''}</span>
+    <span class="k">Aturan</span><span class="v">RR 1:${M.rr} · limit berlaku ${M.limitBars} candle${M.cfBars != null ? ` · Konfirmasi OB nunggu maks ${M.cfBars} candle, entry di open setelah candle konfirmasi` : ''} · tahan maks ${M.maxHoldBars} candle${M.minRcFill > 0 ? ` · entry hanya kalau risk/biaya di fill ≥ ${M.minRcFill}` : ' · tanpa cek risk/biaya saat fill'}${M.flatAtBreak ? ' · tutup sebelum jeda market' : ''}</span>
     <span class="k">Biaya</span><span class="v">${M.broker.cost.toFixed(3)}/trade (spread ${M.broker.spread} + komisi ${(M.broker.comm / M.broker.lot).toFixed(3)} + slip ${M.broker.slip.toFixed(3)}) · dipotong di tiap R</span>
     <span class="k">Data detik</span><span class="v">penuh ${C.full} · sebagian ${C.partial} · tanpa detik ${C.none}${C.secTfs && C.secTfs.length ? ` (${esc(C.secTfs.map(rng).join(', '))})` : ' (tidak ada data detik)'}</span>
     <span class="k">Waktu</span><span class="v">${B.ms != null ? `${msTxt(B.ms)} di browser · ` : ''}engine ${Math.round(S.timing.prepareMs)} ms · skor ${Math.round(S.timing.scoreMs)} ms · simulasi ${Math.round(S.timing.simMs)} ms</span>
